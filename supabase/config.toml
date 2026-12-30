@@ -1,0 +1,2 @@
+[functions.generate-board]
+verify_jwt = true
