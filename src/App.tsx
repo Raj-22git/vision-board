@@ -60,13 +60,22 @@ export default function App() {
     if (!cleaned.length) { setNotice('Add at least one goal to shape your board.'); return }
     setBusy(true); setNotice('Preparing your vision board…')
     try {
-      const { data: { session } } = supabase ? await supabase.auth.getSession() : { data: { session: null } }
-      if (!session) { setNotice('Your private workspace is still starting. Wait a moment and try again.'); setBusy(false); return }
+      if (!supabase) throw new Error('Supabase settings are missing. Check the project URL and public key in .env, then restart npm run dev.')
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
+      if (sessionError) throw sessionError
+      let session = sessionData.session
+      if (!session) {
+        const { data: anonymousData, error: anonymousError } = await supabase.auth.signInAnonymously()
+        if (anonymousError) throw new Error(`Could not start a private session: ${anonymousError.message}. Check that Anonymous Sign-Ins are enabled in Supabase Authentication settings.`)
+        session = anonymousData.session
+      }
+      if (!session) throw new Error('Supabase did not return a session. Reload the app and try again.')
+      setUser(session.user)
       const { data, error } = await supabase!.functions.invoke('generate-board', { body: { goals: cleaned, dream, aesthetic } })
       if (error) throw error
       const enriched = cleaned.map((g, i) => ({ ...g, affirmation: data.items?.[i]?.affirmation ?? affirmations[i % affirmations.length], image: data.items?.[i]?.image_url ?? '' }))
       setGoals(enriched)
-      const { data: saved, error: saveError } = await supabase!.from('vision_boards').insert({ user_id: user.id, title: 'My 2027 vision', year: 2027, overall_description: dream, aesthetic_style: aesthetic }).select().single()
+      const { data: saved, error: saveError } = await supabase.from('vision_boards').insert({ user_id: session.user.id, title: 'My 2027 vision', year: 2027, overall_description: dream, aesthetic_style: aesthetic }).select().single()
       if (saveError) throw saveError
       const rows = enriched.map((g, i) => ({ id: g.id, board_id: saved.id, category: g.category, goal_description: g.text, target_date: g.deadline ? `${g.deadline}-01` : null, no_deadline: !g.deadline, affirmation: g.affirmation, image_url: g.image || null, sort_order: i }))
       const { error: goalError } = await supabase!.from('goals').insert(rows)
