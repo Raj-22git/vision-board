@@ -19,7 +19,7 @@ The image API key and Supabase service role key belong in Edge Function secrets 
 - Responsive landing page, three-step explanation, and category-based multi-goal input.
 - A 2027 month picker per goal plus a no-deadline option.
 - Vision description and six aesthetic choices.
-- Supabase email sign-up, sign-in, password reset, and sign-out when configured.
+- Supabase anonymous authentication: users enter directly without a signup or login screen, while RLS still scopes data to a private Supabase user.
 - Authenticated generation calls the `generate-board` Edge Function. It makes a goal-specific image and affirmation, stores images in the private `vision-images` bucket, and returns signed URLs.
 - Board is persisted with its goals; users can list and delete boards, edit board text/affirmations/deadlines/aesthetic, and export landscape or phone PNGs.
 - Missing configuration and provider errors are surfaced. No successful AI result is fabricated.
@@ -34,7 +34,7 @@ The image API key and Supabase service role key belong in Edge Function secrets 
 ## Handoff for the next LLM
 
 1. First inspect `git status`, `README.md`, `.env.example`, and this migration.
-2. Configure Supabase and deploy the Edge Function before testing real auth/generation.
+2. Configure Supabase, enable anonymous sign-ins, and deploy the Edge Function before testing real generation.
 3. Finish durable image storage references and recovery/retry for failed goals.
 4. Add editor image upload/replacement, drag-and-drop, undo/redo, then validate exports on mobile.
 5. Run `npm run build` and exercise sign-up → goals → generation → edit → save → export.

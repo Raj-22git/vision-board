@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Download, Flower2, ImagePlus, LockKeyhole, LogOut, Menu, Plus, RotateCcw, Sparkles, Trash2, WandSparkles, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, Check, ChevronDown, Download, Flower2, ImagePlus, LockKeyhole, Menu, Plus, RotateCcw, Sparkles, Trash2, WandSparkles, X } from 'lucide-react'
 import { toPng } from 'html-to-image'
-import { hasSupabase, supabase } from './lib/supabase'
+import { supabase } from './lib/supabase'
 
 const categories = ['Career & Business','Money & Financial Freedom','Health & Fitness','Love & Relationships','Travel & Adventures','Education & Personal Growth','Lifestyle & Dream Home','Spirituality & Mental Peace','Family & Friends','Hobbies & Creativity']
 const aesthetics = ['Pinterest Aesthetic','Minimal & Elegant','Luxury Lifestyle','Soft & Dreamy','Modern & Bold','Editorial Magazine']
@@ -18,8 +18,6 @@ export default function App() {
   const [dream, setDream] = useState('')
   const [aesthetic, setAesthetic] = useState(aesthetics[0])
   const [user, setUser] = useState<any>(null)
-  const [authOpen, setAuthOpen] = useState(false)
-  const [authMode, setAuthMode] = useState<'login'|'signup'|'reset'>('signup')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [boards, setBoards] = useState<any[]>([])
@@ -29,10 +27,22 @@ export default function App() {
   const boardRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!supabase) return
-    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null))
+    if (!supabase) { setNotice('Add your Supabase URL and public key to .env to start your private workspace.'); return }
+    let active = true
     const { data } = supabase.auth.onAuthStateChange((_e, session) => setUser(session?.user ?? null))
-    return () => data.subscription.unsubscribe()
+    async function startPrivateSession() {
+      const { data: sessionData, error } = await supabase!.auth.getSession()
+      if (error) { if (active) setNotice(error.message); return }
+      if (sessionData.session) { if (active) setUser(sessionData.session.user); return }
+      const { data: anonymousData, error: anonymousError } = await supabase!.auth.signInAnonymously()
+      if (anonymousError) {
+        if (active) setNotice('Turn on Anonymous Sign-Ins in Supabase Authentication settings, then reload this app.')
+        return
+      }
+      if (active) setUser(anonymousData.user)
+    }
+    void startPrivateSession()
+    return () => { active = false; data.subscription.unsubscribe() }
   }, [])
   useEffect(() => { if (user && supabase) loadBoards() }, [user])
   const current = useMemo(() => goals.find(g => g.id === selected) ?? goals[0], [goals, selected])
@@ -51,7 +61,7 @@ export default function App() {
     setBusy(true); setNotice('Preparing your vision board…')
     try {
       const { data: { session } } = supabase ? await supabase.auth.getSession() : { data: { session: null } }
-      if (!session) { setNotice('Sign in to generate and save your personalized board.'); setAuthOpen(true); setBusy(false); return }
+      if (!session) { setNotice('Your private workspace is still starting. Wait a moment and try again.'); setBusy(false); return }
       const { data, error } = await supabase!.functions.invoke('generate-board', { body: { goals: cleaned, dream, aesthetic } })
       if (error) throw error
       const enriched = cleaned.map((g, i) => ({ ...g, affirmation: data.items?.[i]?.affirmation ?? affirmations[i % affirmations.length], image: data.items?.[i]?.image_url ?? '' }))
@@ -66,7 +76,7 @@ export default function App() {
     finally { setBusy(false) }
   }
   async function saveBoard() {
-    if (!supabase || !boardId) { setNotice('Sign in and generate a board to save changes.'); return }
+    if (!supabase || !boardId) { setNotice('Generate a board before saving changes.'); return }
     setBusy(true)
     try {
       await supabase.from('vision_boards').update({ overall_description: dream, aesthetic_style: aesthetic, updated_at: new Date().toISOString() }).eq('id', boardId)
@@ -86,18 +96,11 @@ export default function App() {
     catch { setNotice('Export could not be created. Try again after the board finishes loading.') }
     finally { if (prior) node.dataset.ratio = prior; else delete node.dataset.ratio }
   }
-  async function authenticate(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!supabase) { setNotice('Supabase is not configured. Add the values from .env.example to enable accounts.'); return }
-    const fd = new FormData(event.currentTarget); const email = String(fd.get('email')); const password = String(fd.get('password') || '')
-    setBusy(true)
-    const result = authMode === 'reset' ? await supabase.auth.resetPasswordForEmail(email) : authMode === 'login' ? await supabase.auth.signInWithPassword({ email, password }) : await supabase.auth.signUp({ email, password })
-    setBusy(false); if (result.error) setNotice(result.error.message); else { setAuthOpen(false); setNotice(authMode === 'signup' ? 'Check your email to confirm your account.' : 'Welcome back.') }
-  }
   async function deleteBoard(id: string) { if (!supabase) return; await supabase.from('vision_boards').delete().eq('id', id); await loadBoards() }
   async function openBoard(b: any) { setBoardId(b.id); setDream(b.overall_description || ''); setAesthetic(b.aesthetic_style || aesthetics[0]); setGoals((b.goals || []).map((g:any)=>({ id:g.id, category:g.category, text:g.goal_description, deadline:g.target_date || '', affirmation:g.affirmation, image:g.image_url || '' }))); setPanel('none'); setStep('board') }
 
   return <div className="app-shell">
-    <header className="topbar"><button className="brand" onClick={() => { setPanel('none'); setStep('goals') }}><span className="brand-mark"><Flower2 size={20}/></span><span>vision<span className="brand-year">2027</span></span></button><nav><a href="#how">How it works</a><button className="nav-link" onClick={() => user ? (loadBoards(), setPanel('dashboard')) : setAuthOpen(true)}>My boards</button>{user ? <button className="account" onClick={async()=>{await supabase?.auth.signOut();setPanel('none')}}><span>{user.email?.[0]?.toUpperCase()}</span> Sign out <LogOut size={14}/></button> : <button className="login-link" onClick={()=>{setAuthMode('login');setAuthOpen(true)}}>Log in</button>}</nav><button className="mobile-menu" onClick={()=>setPanel(panel==='dashboard'?'none':'dashboard')} aria-label="Open menu"><Menu/></button></header>
+    <header className="topbar"><button className="brand" onClick={() => { setPanel('none'); setStep('goals') }}><span className="brand-mark"><Flower2 size={20}/></span><span>vision<span className="brand-year">2027</span></span></button><nav><a href="#how">How it works</a><button className="nav-link" onClick={() => { loadBoards(); setPanel('dashboard') }}>My boards</button><span className="private-tag">Private workspace</span></nav><button className="mobile-menu" onClick={() => { loadBoards(); setPanel(panel==='dashboard'?'none':'dashboard') }} aria-label="Open menu"><Menu/></button></header>
     {panel==='dashboard' ? <main className="dashboard"><div className="section-kicker">YOUR PERSONAL SPACE</div><h1>Your visions, <em>in progress.</em></h1><p className="dashboard-sub">Every dream deserves a place to grow.</p><button className="button button-primary" onClick={()=>{setPanel('none');setStep('goals');setGoals(starter)}}><Plus size={17}/> Create a new board</button><div className="saved-grid">{boards.length ? boards.map((b:any)=><article className="saved-card" key={b.id}><div className="saved-preview" onClick={()=>openBoard(b)}><div className="preview-sun"/><strong>2027</strong><span>{b.goals?.length || 0} dreams to make real</span></div><div className="saved-meta"><div><b>{b.title}</b><small>{new Date(b.updated_at).toLocaleDateString()}</small></div><button className="icon-button danger" onClick={()=>deleteBoard(b.id)} aria-label="Delete board"><Trash2 size={16}/></button></div><button className="saved-open" onClick={()=>openBoard(b)}>Open board <ArrowRight size={14}/></button></article>) : <div className="empty-state"><span className="empty-flower">✿</span><h3>Your first vision starts here.</h3><p>Create a board and give your dreams a little room to bloom.</p><button className="button button-outline" onClick={()=>{setPanel('none');setStep('goals')}}>Start creating <ArrowRight size={15}/></button></div>}</div></main> : <>
       {step==='goals' && <main className="landing"><section className="hero"><div className="hero-copy"><div className="section-kicker"><span className="kicker-line"/> YOUR FUTURE STARTS HERE</div><h1>Dream it.<br/><em>Visualize it.</em><br/>Live it.</h1><p className="hero-text">Turn your dreams into a beautiful vision board. Set meaningful goals, visualize your future and make 2027 your year.</p><div className="hero-actions"><button className="button button-primary" onClick={()=>document.getElementById('goals')?.scrollIntoView({behavior:'smooth'})}>Create my vision board <ArrowRight size={16}/></button><a className="text-button" href="#how">Explore how it works <ArrowDown size={15}/></a></div><div className="hero-note"><span className="avatar-stack"><i>J</i><i>M</i><i>A</i></span><span>Make space for what matters.</span></div></div><div className="hero-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="sample-board"><div className="sample-top"><span>MY 2027</span><span>✳</span></div><div className="sample-image image-coast"><span>somewhere<br/>beautiful</span><div className="coast-sun"/><div className="coast-wave"/></div><div className="sample-image image-home"><div className="home-shape"/><span>slow mornings</span></div><div className="sample-image image-work"><span>make it<br/>meaningful</span><div className="work-window"/></div><div className="sample-quote">“I am becoming<br/>who I said I’d be.”</div><div className="sample-caption">a life that feels like mine</div></div><span className="art-sticker sticker-one">your year<br/>to bloom</span><span className="art-sticker sticker-two">✺</span><div className="art-tag"><span className="tag-dot"/> made for you, with care</div></div></section>
       <section id="how" className="steps-section"><div className="steps-heading"><div className="section-kicker">A LITTLE CLARITY GOES A LONG WAY</div><h2>From someday to <em>on your way.</em></h2></div><div className="steps-grid"><div className="step-card"><span className="step-num">01</span><div className="step-icon lilac">✳</div><h3>Define your dreams</h3><p>Name what you want, and give each dream a date that feels right.</p></div><div className="step-connector">···········</div><div className="step-card"><span className="step-num">02</span><div className="step-icon peach">✧</div><h3>Visualize your future</h3><p>Bring your intentions together in a board made around your life.</p></div><div className="step-connector">···········</div><div className="step-card"><span className="step-num">03</span><div className="step-icon butter">♡</div><h3>Make it happen</h3><p>Keep your vision close. Let it remind you where you’re headed.</p></div></div><div className="feature-strip"><div><Sparkles/><span><b>Personalized visuals</b><small>Built around what you actually want</small></span></div><div><Check/><span><b>Goals with a timeline</b><small>Give every dream its own deadline</small></span></div><div><WandSparkles/><span><b>Make it yours</b><small>Edit your board as life unfolds</small></span></div><div><Download/><span><b>Take it with you</b><small>Save your vision as a wallpaper</small></span></div></div></section>
@@ -107,6 +110,5 @@ export default function App() {
     </>}
     <footer className="site-footer"><span className="footer-brand">vision <b>2027</b></span><span>Dream it. Visualize it. Live it.</span><span>Made with intention <i>✿</i></span></footer>
     {notice&&<div className="toast" role="status"><span>{notice}</span><button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={15}/></button></div>}
-    {authOpen&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setAuthOpen(false)}}><section className="auth-modal"><button className="modal-close" onClick={()=>setAuthOpen(false)} aria-label="Close"><X size={18}/></button><div className="auth-flower">✿</div><div className="section-kicker">A SPACE FOR YOUR FUTURE</div><h2>{authMode==='login'?'Welcome back.':authMode==='reset'?'A fresh start.':'Save what you’re dreaming.'}</h2><p>{authMode==='reset'?'We’ll email you a link to reset your password.':'Create an account to save your board and return to it whenever you need.'}</p><form onSubmit={authenticate}><label>Email address<input name="email" type="email" required placeholder="you@example.com"/></label>{authMode!=='reset'&&<label>Password<input name="password" type="password" required minLength={6} placeholder="At least 6 characters"/></label>}<button className="button button-primary" disabled={busy}>{busy?'One moment…':authMode==='login'?'Log in':authMode==='reset'?'Send reset link':'Create account'}<ArrowRight size={15}/></button></form><div className="auth-switch">{authMode==='login'?<>New here? <button onClick={()=>setAuthMode('signup')}>Create an account</button></>:<>Already have an account? <button onClick={()=>setAuthMode('login')}>Log in</button></>}<button className="reset-link" onClick={()=>setAuthMode(authMode==='reset'?'login':'reset')}>{authMode==='reset'?'Back to login':'Forgot password?'}</button></div>{!hasSupabase&&<small className="config-note">Accounts are unavailable until Supabase is configured.</small>}</section></div>}
   </div>
 }
