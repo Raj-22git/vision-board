@@ -81,7 +81,16 @@ export default function App() {
       const { error: goalError } = await supabase!.from('goals').insert(rows)
       if (goalError) throw goalError
       setBoardId(saved.id); setNotice('Your vision is ready.'); setStep('board'); await loadBoards()
-    } catch (e: any) { setNotice(e.message || 'Generation did not finish. Please try again.') }
+    } catch (e: any) {
+      let message = e?.message || 'Generation did not finish. Please try again.'
+      if (e?.context && typeof e.context.json === 'function') {
+        try {
+          const details = await e.context.clone().json()
+          if (typeof details?.error === 'string') message = details.error
+        } catch { /* Keep the provider error message when its response is not JSON. */ }
+      }
+      setNotice(message)
+    }
     finally { setBusy(false) }
   }
   async function saveBoard() {
